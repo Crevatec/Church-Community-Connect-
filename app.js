@@ -1,28 +1,9 @@
 (() => {
   "use strict";
- const cfg = window.APP_CONFIG || {};
-
-const configured =
-  typeof cfg.SUPABASE_URL === "string" &&
-  cfg.SUPABASE_URL.startsWith("https://") &&
-  typeof cfg.SUPABASE_ANON_KEY === "string" &&
-  cfg.SUPABASE_ANON_KEY.length > 20;
-
-let sb = null;
-
-if (configured && window.supabase?.createClient) {
-  try {
-    sb = window.supabase.createClient(
-      cfg.SUPABASE_URL,
-      cfg.SUPABASE_ANON_KEY
-    );
-    console.log("Supabase client initialized successfully.");
-  } catch (error) {
-    console.error("Supabase initialization failed:", error);
-  }
-} else {
-  console.error("Supabase configuration or library is missing.");
-}
+  const cfg = window.APP_CONFIG || {};
+  const configured = cfg.SUPABASE_URL && !/YOUR-PROJECT/.test(cfg.SUPABASE_URL) && cfg.SUPABASE_ANON_KEY && !/YOUR_SUPABASE/.test(cfg.SUPABASE_ANON_KEY);
+  const sb = configured && window.supabase ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY) : null;
+  const whyOff = () => !configured ? "config.js still has the placeholder values. Paste your Supabase URL and anon key there." : !window.supabase ? "The Supabase library (vendor/supabase.js) did not load. Open the site from its Netlify link, not a preview window." : "";
   const $ = id => document.getElementById(id);
   const LABEL = { message: "Message", livestream: "Live stream", social: "Social link", media: "Picture", recap: "Recap" };
   const FILTERS = [["all", "All"], ["message", "Messages"], ["livestream", "Live"], ["social", "Social"], ["media", "Pictures"], ["recap", "Recaps"]];
@@ -224,10 +205,10 @@ if (configured && window.supabase?.createClient) {
     if (r.error) return say("linkMsg", r.error.message);
     $("linkForm").reset(); say("linkMsg", "Link added.", true); load();
   });
-  $("adminBtn").onclick = () => { $("adminSheet").hidden = false; if (!sb) { $("loginMsg").textContent = "Connect Supabase in config.js first."; } };
+  $("adminBtn").onclick = () => { $("adminSheet").hidden = false; if (!sb) { $("loginMsg").textContent = whyOff(); } };
   $("closeAdmin").onclick = () => { $("adminSheet").hidden = true; };
   $("loginForm").addEventListener("submit", async e => {
-    e.preventDefault(); if (!sb) return say("loginMsg", "Connect Supabase in config.js first.");
+    e.preventDefault(); if (!sb) return say("loginMsg", whyOff());
     say("loginMsg", "Signing in…");
     const r = await sb.auth.signInWithPassword({ email: $("email").value, password: $("password").value });
     if (r.error) return say("loginMsg", r.error.message);

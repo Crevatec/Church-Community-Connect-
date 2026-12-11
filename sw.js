@@ -1,6 +1,5 @@
-const CACHE = "cc-shell-v2";
-const SHELL = ["./", "index.html", "styles.css", "app.js", "config.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png"];
-const CDN = "https://cdn.jsdelivr.net/";
+const CACHE = "cc-shell-v3";
+const SHELL = ["./", "index.html", "styles.css", "app.js", "config.js", "vendor/supabase.js", "vendor/591.supabase.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -14,15 +13,6 @@ self.addEventListener("fetch", e => {
   const url = new URL(req.url);
   // Never cache Supabase API/storage calls: data must always be fresh.
   if (url.hostname.endsWith("supabase.co")) return;
-  // Supabase library from CDN: cache so the app still opens offline.
-  if (url.href.startsWith(CDN)) {
-    e.respondWith(caches.open(CACHE).then(async c => {
-      const hit = await c.match(req);
-      const net = fetch(req).then(r => { c.put(req, r.clone()); return r; }).catch(() => hit);
-      return hit || net;
-    }));
-    return;
-  }
   if (url.origin !== location.origin) return;
   // Pages and files of this app: network first, fall back to cache when offline.
   e.respondWith(

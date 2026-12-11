@@ -2,7 +2,7 @@
 
 One installable app for your church community: messages, live stream links, pictures, social links and recaps.
 
-**Stack:** plain HTML + CSS + JavaScript (no build step) · Supabase (database, login, picture storage, live updates) · Netlify (hosting) · GitHub (code).
+**Stack:** plain HTML + CSS + JavaScript (no build step; the Supabase library is included in `vendor/`, no CDN needed) · Supabase (database, login, picture storage, live updates) · Netlify (hosting) · GitHub (code).
 Render is not needed for this version. Everything runs without your own server.
 
 ## 1. Supabase (10 minutes, free plan is enough to start)
