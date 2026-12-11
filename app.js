@@ -1,8 +1,28 @@
 (() => {
   "use strict";
-  const cfg = window.APP_CONFIG || {};
-  const configured = cfg.SUPABASE_URL && !/YOUR-PROJECT/.test(cfg.SUPABASE_URL) && cfg.SUPABASE_ANON_KEY && !/YOUR_SUPABASE/.test(cfg.SUPABASE_ANON_KEY);
-  const sb = configured && window.supabase ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY) : null;
+ const cfg = window.APP_CONFIG || {};
+
+const configured =
+  typeof cfg.SUPABASE_URL === "string" &&
+  cfg.SUPABASE_URL.startsWith("https://") &&
+  typeof cfg.SUPABASE_ANON_KEY === "string" &&
+  cfg.SUPABASE_ANON_KEY.length > 20;
+
+let sb = null;
+
+if (configured && window.supabase?.createClient) {
+  try {
+    sb = window.supabase.createClient(
+      cfg.SUPABASE_URL,
+      cfg.SUPABASE_ANON_KEY
+    );
+    console.log("Supabase client initialized successfully.");
+  } catch (error) {
+    console.error("Supabase initialization failed:", error);
+  }
+} else {
+  console.error("Supabase configuration or library is missing.");
+}
   const $ = id => document.getElementById(id);
   const LABEL = { message: "Message", livestream: "Live stream", social: "Social link", media: "Picture", recap: "Recap" };
   const FILTERS = [["all", "All"], ["message", "Messages"], ["livestream", "Live"], ["social", "Social"], ["media", "Pictures"], ["recap", "Recaps"]];
