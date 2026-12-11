@@ -8,7 +8,7 @@
   const LABEL = { message: "Message", livestream: "Live stream", social: "Social link", media: "Picture", recap: "Recap" };
   const FILTERS = [["all", "All"], ["message", "Messages"], ["livestream", "Live"], ["social", "Social"], ["media", "Pictures"], ["recap", "Recaps"]];
   const CACHE_KEY = "cc-last-feed";
-  let posts = [], links = [], filter = "all", query = "", user = null, isAdmin = false, busy = false, pendingBlob = null, existingMedia = null;
+  let posts = [], links = [], filter = "all", query = "", user = null, isAdmin = false, busy = false, pendingBlob = null, existingMedia = null, adminError = "";
 
   const demo = [
     { id: "d1", type: "message", title: "Welcome to our community app", body: "This is demo content. Connect Supabase in config.js to publish real messages, pictures, live streams and recaps.", status: "published", created_at: new Date().toISOString() },
@@ -31,14 +31,14 @@
       sb.from("posts").select("*").order("created_at", { ascending: false }).limit(150),
       sb.from("social_links").select("*").order("sort", { ascending: true })
     ]);
-    if (p.error) { loadCached("Could not reach the server: showing your last saved updates"); return; }
+    if (p.error) { console.warn("Posts load failed:", p.error.message); loadCached("Could not reach the server: showing your last saved updates"); return; }
     posts = p.data || []; links = l.data || [];
     $("status").textContent = "";
     if (!isAdmin) { try { localStorage.setItem(CACHE_KEY, JSON.stringify({ posts, links })); } catch {} }
     render(); if (isAdmin) renderAdmin();
   }
   function loadCached(msg) {
-    try { const c = JSON.parse(localStorage.getItem(CACHE_KEY) || "null"); if (c) { posts = c.posts; links = c.links; } } catch {}
+    try { const c = JSON.parse(localStorage.getItem(CACHE_KEY) || "null"); if (c) { posts = c.posts || []; links = c.links || []; } } catch {}
     $("status").textContent = msg; render();
   }
 
@@ -95,13 +95,22 @@
   /* ---------- admin ---------- */
   async function checkSession() {
     if (!sb) return;
-    const { data } = await sb.auth.getSession(); user = data.session?.user || null; isAdmin = false;
-    if (user) { const r = await sb.from("profiles").select("role").eq("id", user.id).single(); isAdmin = r.data?.role === "admin"; if (!isAdmin) { await sb.auth.signOut(); user = null; } }
+    const { data } = await sb.auth.getSession();
+    user = data.session?.user || null; isAdmin = false; adminError = "";
+    if (user) {
+      // maybeSingle() returns null (not an error) when no row is visible
+      const r = await sb.from("profiles").select("role").eq("id", user.id).maybeSingle();
+      if (r.error) adminError = "Profile check failed: " + r.error.message;
+      else if (!r.data) adminError = "No profile row found for this user, or RLS is hiding it.";
+      else if (r.data.role !== "admin") adminError = "Role is '" + r.data.role + "', not 'admin'.";
+      isAdmin = r.data?.role === "admin";
+      if (!isAdmin) { console.warn("Admin check failed:", adminError); await sb.auth.signOut(); user = null; }
+    }
     showAdminState();
   }
   function showAdminState() {
     $("loginView").hidden = isAdmin; $("panelView").hidden = !isAdmin;
-    $("who").textContent = isAdmin ? "Signed in as " + user.email : "";
+    $("who").textContent = isAdmin && user ? "Signed in as " + user.email : "";
   }
   function renderAdmin() {
     const box = $("adminPosts"); box.textContent = "";
@@ -199,7 +208,8 @@
     catch (err) { say("postMsg", err.message); }
   });
   $("linkForm").addEventListener("submit", async e => {
-    e.preventDefault(); const label = $("linkLabel").value.trim(), u = safe($("linkUrl").value.trim());
+    e.preventDefault(); if (!sb || !isAdmin) return say("linkMsg", "Please sign in as an administrator.");
+    const label = $("linkLabel").value.trim(), u = safe($("linkUrl").value.trim());
     if (!label || !u) return say("linkMsg", "Add a label and a valid http(s) link.");
     const r = await sb.from("social_links").insert({ label, url: u, sort: links.length });
     if (r.error) return say("linkMsg", r.error.message);
@@ -210,13 +220,16 @@
   $("loginForm").addEventListener("submit", async e => {
     e.preventDefault(); if (!sb) return say("loginMsg", whyOff());
     say("loginMsg", "Signing in…");
-    const r = await sb.auth.signInWithPassword({ email: $("email").value, password: $("password").value });
+    const r = await sb.auth.signInWithPassword({ email: $("email").value.trim(), password: $("password").value });
     if (r.error) return say("loginMsg", r.error.message);
     await checkSession();
-    if (!isAdmin) return say("loginMsg", "This account is not an administrator.");
+    if (!isAdmin) return say("loginMsg", "This account is not an administrator." + (adminError ? " (" + adminError + ")" : ""));
     say("loginMsg", ""); $("password").value = ""; await load();
   });
-  $("logoutBtn").onclick = async () => { await sb.auth.signOut(); user = null; isAdmin = false; showAdminState(); $("adminSheet").hidden = true; resetForm(); load(); toast("Signed out"); };
+  $("logoutBtn").onclick = async () => {
+    if (sb) await sb.auth.signOut();
+    user = null; isAdmin = false; showAdminState(); $("adminSheet").hidden = true; resetForm(); load(); toast("Signed out");
+  };
   $("shareBtn").onclick = async () => {
     const d = { title: cfg.APP_NAME || "Community Connect", url: location.href.split("#")[0] };
     try { if (navigator.share) await navigator.share(d); else { await navigator.clipboard.writeText(d.url); toast("Link copied"); } } catch {}
@@ -230,10 +243,20 @@
   const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
   if (/iphone|ipad|ipod/i.test(navigator.userAgent) && !standalone) $("iosHint").hidden = false;
 
-  // Live updates: members see new posts without refreshing
+  // Live updates: members see new posts without refreshing.
+  // Stops retrying after 3 failures so the console is not flooded.
   function subscribe() {
     if (!sb) return;
-    sb.channel("cc-posts").on("postgres_changes", { event: "*", schema: "public", table: "posts" }, () => load()).subscribe();
+    let fails = 0, timer = null;
+    const refresh = () => { clearTimeout(timer); timer = setTimeout(load, 400); };
+    const ch = sb.channel("cc-posts")
+      .on("postgres_changes", { event: "*", schema: "public", table: "posts" }, refresh)
+      .subscribe(status => {
+        if (status === "SUBSCRIBED") fails = 0;
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          if (++fails >= 3) { console.warn("Realtime unavailable, giving up:", status); sb.removeChannel(ch); }
+        }
+      });
   }
 
   $("appName").textContent = cfg.APP_NAME || "Community Connect";
